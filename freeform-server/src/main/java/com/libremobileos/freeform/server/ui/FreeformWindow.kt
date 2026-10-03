@@ -35,6 +35,7 @@ import android.view.Display
 import android.view.DisplayInfo
 import android.graphics.Matrix
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceControl
@@ -200,6 +201,8 @@ class FreeformWindow(
     private var isInitialized = false
     private val appDensityDpi = context.resources.displayMetrics.densityDpi
     private var secondaryClickActive = false
+    // Desktop windows only take key focus while the user is working in them.
+    private var keyActive = false
     var minimized = false
         private set
 
@@ -544,6 +547,7 @@ class FreeformWindow(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (displayId == Display.INVALID_DISPLAY) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) activateKeys()
         val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
         if (isMouse && handleSecondaryClick(view, event)) return true
         val newEvent = MotionEvent.obtain(event)
@@ -558,6 +562,36 @@ class FreeformWindow(
             newEvent.recycle()
         }
         if (event.actionMasked == MotionEvent.ACTION_UP) onUserInteraction()
+        return true
+    }
+
+    /**
+     * The host's keyboard is associated with the host display, so its keys reach this window only
+     * while it is focusable; they are then forwarded into the app's display.
+     */
+    private fun activateKeys() {
+        if (!isDesktop || keyActive) return
+        val layout = freeformLayout ?: return
+        keyActive = true
+        windowParams.flags = windowParams.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        runCatching { windowManager.updateViewLayout(layout, windowParams) }
+            .onFailure { Slog.e(TAG, "activateKeys failed: $it") }
+        freeformView?.requestFocus()
+        windowManagerInt.moveDisplayToTopIfAllowed(hostDisplayId)
+    }
+
+    private fun deactivateKeys() {
+        if (!keyActive) return
+        val layout = freeformLayout ?: return
+        keyActive = false
+        windowParams.flags = windowParams.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        runCatching { windowManager.updateViewLayout(layout, windowParams) }
+            .onFailure { Slog.e(TAG, "deactivateKeys failed: $it") }
+    }
+
+    private fun forwardKey(event: KeyEvent): Boolean {
+        if (displayId == Display.INVALID_DISPLAY) return false
+        LMOFreeformServiceHolder.key(event, displayId)
         return true
     }
 
@@ -697,6 +731,11 @@ class FreeformWindow(
         freeformView = SurfaceView(hostContext).apply {
             setOnTouchListener(this@FreeformWindow)
             setOnGenericMotionListener { v, event -> onGenericMotion(v, event) }
+            if (isDesktop) {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setOnKeyListener { _, _, event -> forwardKey(event) }
+            }
             holder.addCallback(this@FreeformWindow)
             // Opaque would show a black layer under the content while it fades.
             holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -720,6 +759,7 @@ class FreeformWindow(
                     WindowManager.LayoutParams.PRIVATE_FLAG_SYSTEM_APPLICATION_OVERLAY
             format = PixelFormat.RGBA_8888
             windowAnimations = android.R.style.Animation_Dialog
+            if (isDesktop) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
         // Set initial positioning based on sidebar position
         setSidebarAwarePosition()
@@ -752,6 +792,12 @@ class FreeformWindow(
     private fun inflateChrome(): Boolean {
         val tmpFreeformLayout = resourceHolder.getLayout(FREEFORM_LAYOUT) ?: return false
         tmpFreeformLayout.isActivated = isActive
+        if (isDesktop) {
+            tmpFreeformLayout.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) deactivateKeys()
+                false
+            }
+        }
         freeformLayout = tmpFreeformLayout
         freeformRootView = resourceHolder.getLayoutChildViewByTag<FrameLayout>(tmpFreeformLayout, "freeform_root") ?: return false
         veilView = resourceHolder.getLayoutChildViewByTag<FrameLayout>(tmpFreeformLayout, "veilView") ?: return false
@@ -828,6 +874,7 @@ class FreeformWindow(
         }
         runCatching {
             windowManager.addView(freeformLayout, windowParams)
+            if (keyActive) freeformView?.requestFocus()
         }.onFailure {
             Slog.e(TAG, "addView failed: $it")
             destroy("recreateChrome:addView failed", shouldRemoveTask = true)
@@ -900,6 +947,7 @@ class FreeformWindow(
         if (!removed) return
         runCatching {
             windowManager.addView(layout, windowParams)
+            if (keyActive) freeformView?.requestFocus()
         }.onFailure {
             Slog.e(TAG, "addView failed: $it")
             isViewRemoved = true
@@ -1130,8 +1178,10 @@ class FreeformWindow(
         val surface = bufferQueue.createSurface()
         contentSurface = surface
         LMOFreeformServiceHolder.setFreeformSurface(this, surface)
-        runCatching { windowManager.addView(layout, windowParams) }
-            .onFailure { Slog.e(TAG, "restore failed: $it") }
+        runCatching {
+            windowManager.addView(layout, windowParams)
+            if (keyActive) freeformView?.requestFocus()
+        }.onFailure { Slog.e(TAG, "restore failed: $it") }
         FreeformWindowManager.moveToTop(this)
         FreeformWindowManager.onWindowRestored(this)
     }

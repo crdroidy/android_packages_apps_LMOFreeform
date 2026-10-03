@@ -126,6 +126,10 @@ object LMOFreeformServiceHolder {
         setCallerDisplayId(displayId)
     }
 
+    fun key(event: KeyEvent, displayId: Int) {
+        lmoFreeformService?.injectInputEvent(KeyEvent(event), displayId)
+    }
+
     fun touch(event: MotionEvent, displayId: Int) {
         lmoFreeformService?.injectInputEvent(event, displayId)
     }
