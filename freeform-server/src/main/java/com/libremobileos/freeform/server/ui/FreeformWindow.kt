@@ -25,6 +25,7 @@ import android.graphics.BLASTBufferQueue
 import android.os.Build
 import android.os.Handler
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.util.FloatProperty
@@ -39,6 +40,7 @@ import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
@@ -195,6 +197,7 @@ class FreeformWindow(
     private var appPackageName: String = ""
     private var appIcon: Drawable? = null
     private var isInitialized = false
+    private var secondaryClickActive = false
 
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -253,6 +256,7 @@ class FreeformWindow(
         private const val MINIMIZED_PEEK_OFFSET_DP = 24
         // Long enough for the transition that moves the task off this display to finish.
         private const val DISPLAY_RELEASE_DELAY_MS = 500L
+        private const val LONG_PRESS_SLACK_MS = 100L
         private const val CHROME_CONFIG_CHANGES = ActivityInfo.CONFIG_UI_MODE or
                 ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_FONT_SCALE or
                 ActivityInfo.CONFIG_ASSETS_PATHS
@@ -533,13 +537,13 @@ class FreeformWindow(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (displayId == Display.INVALID_DISPLAY) return true
+        val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+        if (isMouse && handleSecondaryClick(view, event)) return true
         val newEvent = MotionEvent.obtain(event)
         try {
-            // The content is scaled to the view on each axis on its own.
-            val scaleX = freeformConfig.freeformWidth.toFloat() / view.width.coerceAtLeast(1)
-            val scaleY = freeformConfig.freeformHeight.toFloat() / view.height.coerceAtLeast(1)
-            newEvent.transform(Matrix().apply { setScale(scaleX, scaleY) })
-            newEvent.setSource(InputDevice.SOURCE_TOUCHSCREEN)
+            newEvent.transform(contentMatrix(view))
+            // Mice keep their source so buttons (right-click menus) and tool type still mean something.
+            if (!isMouse) newEvent.setSource(InputDevice.SOURCE_TOUCHSCREEN)
             LMOFreeformServiceHolder.touch(newEvent, displayId)
         } catch (e: RuntimeException) {
             Slog.w(TAG, "Could not forward touch to display $displayId", e)
@@ -548,6 +552,59 @@ class FreeformWindow(
         }
         if (event.actionMasked == MotionEvent.ACTION_UP) onUserInteraction()
         return true
+    }
+
+    /** The content is scaled to the view on each axis on its own. */
+    private fun contentMatrix(view: View) = Matrix().apply {
+        setScale(freeformConfig.freeformWidth.toFloat() / view.width.coerceAtLeast(1),
+            freeformConfig.freeformHeight.toFloat() / view.height.coerceAtLeast(1))
+    }
+
+    /**
+     * Mouse hover, wheel and button press/release never reach onTouch; forward them as-is.
+     */
+    private fun onGenericMotion(view: View, event: MotionEvent): Boolean {
+        if (displayId == Display.INVALID_DISPLAY) return false
+        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false
+        // Secondary button press/release belong to the long-press replayed by handleSecondaryClick.
+        if (event.actionButton == MotionEvent.BUTTON_SECONDARY) return true
+        val newEvent = MotionEvent.obtain(event)
+        newEvent.transform(contentMatrix(view))
+        LMOFreeformServiceHolder.touch(newEvent, displayId)
+        newEvent.recycle()
+        return true
+    }
+
+    /**
+     * Few apps implement context click, while desktop users expect right-click to act like a
+     * long-press, so the whole secondary-button gesture is replayed as a touchscreen long-press.
+     */
+    private fun handleSecondaryClick(view: View, event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (event.buttonState and MotionEvent.BUTTON_SECONDARY == 0) return false
+            secondaryClickActive = true
+            val point = floatArrayOf(event.x, event.y).also { contentMatrix(view).mapPoints(it) }
+            val downTime = SystemClock.uptimeMillis()
+            injectTouch(downTime, MotionEvent.ACTION_DOWN, point[0], point[1])
+            handler.postDelayed({ injectTouch(downTime, MotionEvent.ACTION_UP, point[0], point[1]) },
+                ViewConfiguration.getLongPressTimeout() + LONG_PRESS_SLACK_MS)
+            return true
+        }
+        if (!secondaryClickActive) return false
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            secondaryClickActive = false
+        }
+        return true
+    }
+
+    private fun injectTouch(downTime: Long, action: Int, x: Float, y: Float) {
+        val id = displayId
+        if (id == Display.INVALID_DISPLAY) return
+        val touch = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+        touch.source = InputDevice.SOURCE_TOUCHSCREEN
+        LMOFreeformServiceHolder.touch(touch, id)
+        touch.recycle()
     }
 
     /**
@@ -612,6 +669,7 @@ class FreeformWindow(
         dlog(TAG, "addFreeformView")
         freeformView = SurfaceView(hostContext).apply {
             setOnTouchListener(this@FreeformWindow)
+            setOnGenericMotionListener { v, event -> onGenericMotion(v, event) }
             holder.addCallback(this@FreeformWindow)
             // Opaque would show a black layer under the content while it fades.
             holder.setFormat(PixelFormat.TRANSLUCENT)
