@@ -62,6 +62,7 @@ object LMOFreeformServiceHolder {
             surface,
             freeformConfig.refreshRate,
             freeformConfig.presentationDeadlineNanos,
+            appConfig.hostDisplayId,
         )
     }
 

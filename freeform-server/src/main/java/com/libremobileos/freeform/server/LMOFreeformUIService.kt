@@ -15,6 +15,7 @@ import android.os.Process
 import android.os.ServiceManager
 import android.util.ArrayMap
 import android.util.Slog
+import android.view.Display
 import android.view.Surface
 import com.android.server.ServiceThread
 import com.android.server.wm.LMOFreeformDesktop
@@ -85,7 +86,7 @@ class LMOFreeformUIService(
             name, callback,
             width, height, densityDpi,
             secure, ownContentOnly, shouldShowSystemDecorations,
-            surface, refreshRate, presentationDeadlineNanos)
+            surface, refreshRate, presentationDeadlineNanos, Display.DEFAULT_DISPLAY)
     }
 
     override fun resizeFreeform(appToken: IBinder, width: Int, height: Int, densityDpi: Int) {

@@ -17,12 +17,12 @@ class LMOFreeformService(private val displayManager: DisplayManagerInternal) {
         name: String, callback: ILMOFreeformDisplayCallback,
         width: Int, height: Int, densityDpi: Int, secure: Boolean,
         ownContentOnly: Boolean, shouldShowSystemDecorations: Boolean, surface: Surface?,
-        refreshRate: Float, presentationDeadlineNanos: Long,
+        refreshRate: Float, presentationDeadlineNanos: Long, hostDisplayId: Int,
     ) {
         displayManager.createFreeformLocked(name, callback,
             width, height, densityDpi, secure,
             ownContentOnly, shouldShowSystemDecorations, surface,
-            refreshRate, presentationDeadlineNanos)
+            refreshRate, presentationDeadlineNanos, hostDisplayId)
         dlog(TAG, "createFreeform")
     }
 

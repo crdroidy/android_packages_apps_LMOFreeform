@@ -66,7 +66,8 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
     public void createFreeformLocked(String name, ILMOFreeformDisplayCallback callback,
                                      int width, int height, int densityDpi,
                                      boolean secure, boolean ownContentOnly, boolean shouldShowSystemDecorations,
-                                     Surface surface, float refreshRate, long presentationDeadlineNanos) {
+                                     Surface surface, float refreshRate, long presentationDeadlineNanos,
+                                     int hostDisplayId) {
         synchronized (getSyncRoot()) {
             IBinder appToken = callback.asBinder();
             if (mFreeformDisplayDevices.containsKey(appToken)) return;
@@ -82,7 +83,7 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
 
             FreeformDisplayDevice device = new FreeformDisplayDevice(displayToken, uniqueId,
                     width, height, densityDpi, refreshRate, presentationDeadlineNanos, flags,
-                    surface, new Callback(callback, mHandler), appToken);
+                    surface, new Callback(callback, mHandler), appToken, hostDisplayId);
             try {
                 appToken.linkToDeath(device, 0);
             } catch (RemoteException e) {
@@ -167,6 +168,7 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
 
         protected final Callback mCallback;
         protected final IBinder mAppToken;
+        private final int mHostDisplayId;
 
         private int mPendingChanges;
 
@@ -174,7 +176,8 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
                               int width, int height, int density,
                               float refreshRate, long presentationDeadlineNanos,
                               FreeformFlags flags,
-                              Surface surface, Callback callback, IBinder appToken) {
+                              Surface surface, Callback callback, IBinder appToken,
+                              int hostDisplayId) {
 
             super(LMOFreeformDisplayAdapter.this, displayToken, uniqueId, getContext());
             mName = uniqueId;
@@ -188,6 +191,7 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
             mMode = createMode(mWidth, mHeight, refreshRate);
             mCallback = callback;
             mAppToken = appToken;
+            mHostDisplayId = hostDisplayId;
             mPendingChanges |= PENDING_SURFACE_CHANGE;
         }
 
@@ -202,6 +206,11 @@ public class LMOFreeformDisplayAdapter extends DisplayAdapter {
                 mInfo = null;
                 mPendingChanges |= PENDING_RESIZE;
             }
+        }
+
+        /** The display the LMO window showing this display is drawn on. */
+        public int getHostDisplayId() {
+            return mHostDisplayId;
         }
 
         // A null surface turns the display OFF, which puts its activities to sleep.
