@@ -39,6 +39,11 @@ object FreeformWindowManager {
         updateActiveWindow()
     }
 
+    @JvmStatic
+    @Synchronized
+    fun countWindowsOn(hostDisplayId: Int): Int =
+        freeformWindows.values.count { it.hostDisplayId == hostDisplayId }
+
     /** Hides all windows while recents is shown, as they would cover it otherwise. */
     @JvmStatic
     @Synchronized

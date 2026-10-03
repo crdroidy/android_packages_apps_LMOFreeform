@@ -73,10 +73,21 @@ class FreeformWindow(
     WindowManagerInternal.DisplaySecureContentListener {
 
     var freeformTaskStackListener: FreeformTaskStackListener? = null
-    val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val hostDisplayId = appConfig.hostDisplayId
+    val isDesktop = hostDisplayId != Display.DEFAULT_DISPLAY
+    private val hostDisplay: Display =
+        context.getSystemService(DisplayManager::class.java).getDisplay(hostDisplayId) ?: context.display
+    // Overlay, metrics and inflated resources must all belong to the display the window lives on.
+    private val hostContext: Context = if (isDesktop) {
+        context.createDisplayContext(hostDisplay)
+            .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+    } else {
+        context
+    }
+    val windowManager = hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     val windowManagerInt = LocalServices.getService(WindowManagerInternal::class.java)
     val windowParams = WindowManager.LayoutParams()
-    private var resourceHolder = RemoteResourceHolder(context, FREEFORM_PACKAGE)
+    private var resourceHolder = RemoteResourceHolder(hostContext, FREEFORM_PACKAGE)
     var freeformLayout: ViewGroup? = null
     var freeformRootView: ViewGroup? = null
     var freeformView: SurfaceView? = null
@@ -89,9 +100,9 @@ class FreeformWindow(
     var veilView: ViewGroup? = null
     var displayId = Display.INVALID_DISPLAY
         private set
-    var defaultDisplayWidth = context.resources.displayMetrics.widthPixels
-    var defaultDisplayHeight = context.resources.displayMetrics.heightPixels
-    var defaultDisplayRotation = context.display.rotation
+    var defaultDisplayWidth = hostContext.resources.displayMetrics.widthPixels
+    var defaultDisplayHeight = hostContext.resources.displayMetrics.heightPixels
+    var defaultDisplayRotation = hostDisplay.rotation
     private val defaultDisplayInfo = DisplayInfo()
     private val lastConfig = Configuration(context.resources.configuration)
     // The freeform display draws here for the whole life of the window, and the layer is
@@ -193,11 +204,12 @@ class FreeformWindow(
         override fun onDisplayRemoved(displayId: Int) {}
 
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY) return
-            if (!displayManager.getDisplay(displayId).getDisplayInfo(info)) return
+            if (displayId != hostDisplayId) return
+            val display = displayManager.getDisplay(displayId) ?: return
+            if (!display.getDisplayInfo(info)) return
             if (info.rotation == defaultDisplayRotation && info.appWidth == defaultDisplayWidth &&
                     info.appHeight == defaultDisplayHeight) return
-            dlog(TAG, "default display changed: rotation=${info.rotation} ${info.appWidth}x${info.appHeight}")
+            dlog(TAG, "host display changed: rotation=${info.rotation} ${info.appWidth}x${info.appHeight}")
             defaultDisplayWidth = info.appWidth
             defaultDisplayHeight = info.appHeight
             defaultDisplayRotation = info.rotation
@@ -538,10 +550,10 @@ class FreeformWindow(
      * get freeform screen dimen / freeform view dimen
      */
     private fun populateFreeformConfig() {
+        hostDisplay.getDisplayInfo(defaultDisplayInfo)
         measureSize()
         measureScale()
-        context.display.getDisplayInfo(defaultDisplayInfo)
-        val maxRefreshRate = context.display.supportedModes
+        val maxRefreshRate = hostDisplay.supportedModes
             .maxOfOrNull { it.refreshRate } ?: defaultDisplayInfo.refreshRate
         freeformConfig.apply {
             refreshRate = maxRefreshRate
@@ -555,6 +567,13 @@ class FreeformWindow(
     }
 
     fun measureSize() {
+        if (isDesktop) {
+            freeformConfig.apply {
+                width = (defaultDisplayWidth * 0.5).roundToInt()
+                height = (defaultDisplayHeight * 0.7).roundToInt()
+            }
+            return
+        }
         val isPortrait = defaultDisplayRotation == Surface.ROTATION_0 ||
                 defaultDisplayRotation == Surface.ROTATION_180
         freeformConfig.apply {
@@ -587,7 +606,7 @@ class FreeformWindow(
     @SuppressLint("WrongConstant")
     private fun addFreeformView(): Boolean {
         dlog(TAG, "addFreeformView")
-        freeformView = SurfaceView(context).apply {
+        freeformView = SurfaceView(hostContext).apply {
             setOnTouchListener(this@FreeformWindow)
             holder.addCallback(this@FreeformWindow)
             // Opaque would show a black layer under the content while it fades.
@@ -709,7 +728,7 @@ class FreeformWindow(
         runCatching { windowManager.removeViewImmediate(layout) }
             .onFailure { Slog.e(TAG, "removeViewImmediate failed: $it") }
         (view.parent as? ViewGroup)?.removeView(view)
-        resourceHolder = RemoteResourceHolder(context, FREEFORM_PACKAGE)
+        resourceHolder = RemoteResourceHolder(hostContext, FREEFORM_PACKAGE)
         if (!inflateChrome()) {
             destroy("recreateChrome failed", shouldRemoveTask = true)
             return
@@ -874,9 +893,9 @@ class FreeformWindow(
      */
     fun toMinimizedIcon() {
         val layout = freeformLayout ?: return
-        val containerWidth = MINIMIZED_CONTAINER_WIDTH_DP.dpToPx(context).roundToInt()
-        val containerHeight = MINIMIZED_CONTAINER_HEIGHT_DP.dpToPx(context).roundToInt()
-        val peekOffset = MINIMIZED_PEEK_OFFSET_DP.dpToPx(context).roundToInt()
+        val containerWidth = MINIMIZED_CONTAINER_WIDTH_DP.dpToPx(hostContext).roundToInt()
+        val containerHeight = MINIMIZED_CONTAINER_HEIGHT_DP.dpToPx(hostContext).roundToInt()
+        val peekOffset = MINIMIZED_PEEK_OFFSET_DP.dpToPx(hostContext).roundToInt()
         minimizedIconImage?.setImageDrawable(appIcon ?: context.packageManager.defaultActivityIcon)
         windowParams.apply {
             width = containerWidth
@@ -981,7 +1000,7 @@ class FreeformWindow(
         appMenu = null
     }
 
-    /** Moves the task to the default display, which closes the window. */
+    /** Moves the task to the display hosting this window, fullscreen, which closes the window. */
     fun maximize() {
         val taskId = freeformTaskStackListener?.taskId ?: -1
         if (taskId == -1) {
@@ -990,7 +1009,7 @@ class FreeformWindow(
         }
         postOnWorkerHandler {
             runCatching {
-                SystemServiceHolder.activityTaskManager.moveRootTaskToDisplay(taskId, Display.DEFAULT_DISPLAY)
+                SystemServiceHolder.activityTaskManager.moveRootTaskToDisplay(taskId, hostDisplayId)
             }.onFailure { Slog.e(TAG, "moveRootTaskToDisplay failed: $it") }
         }
     }
@@ -1040,6 +1059,16 @@ class FreeformWindow(
                 .build()
             runCatching { screenshotHelper.takeScreenshot(request, workerHandler, null) }
                 .onFailure { Slog.e(TAG, "takeScreenshot failed: $it") }
+        }
+    }
+
+    fun moveToDefaultDisplay() {
+        val taskId = freeformTaskStackListener?.taskId ?: -1
+        postOnWorkerHandler {
+            runCatching {
+                if (taskId == -1) throw IllegalStateException("no task")
+                SystemServiceHolder.activityTaskManager.moveRootTaskToDisplay(taskId, Display.DEFAULT_DISPLAY)
+            }.onFailure { handler.post { destroy("moveToDefaultDisplay: $it", true) } }
         }
     }
 
@@ -1264,7 +1293,7 @@ class FreeformWindow(
             return true
         }
         val cornerRadius = (if (freeformConfig.isHangUp) MINIMIZED_CORNER_RADIUS_DP
-            else WINDOW_CORNER_RADIUS_DP).dpToPx(context)
+            else WINDOW_CORNER_RADIUS_DP).dpToPx(hostContext)
         val callback = object : ILMOFreeformCloseCallback.Stub() {
             override fun onAnimationStarted(started: Boolean) {
                 handler.post {
@@ -1424,6 +1453,14 @@ class FreeformWindow(
     }
     
     private fun setSidebarAwarePosition() {
+        if (isDesktop) {
+            // Cascade so a new window never lands exactly on top of the previous one.
+            // This window is already registered by the time it is laid out.
+            val offset = 48 * ((FreeformWindowManager.countWindowsOn(hostDisplayId) - 1) % 6)
+            windowParams.x = offset
+            windowParams.y = offset - defaultDisplayHeight / 16
+            return
+        }
         val isLandscape = defaultDisplayWidth > defaultDisplayHeight
         val windowWidth = freeformConfig.width
         val margin = 80 // pixels from edge
