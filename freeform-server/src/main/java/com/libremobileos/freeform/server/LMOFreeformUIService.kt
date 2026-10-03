@@ -17,6 +17,7 @@ import android.util.ArrayMap
 import android.util.Slog
 import android.view.Surface
 import com.android.server.ServiceThread
+import com.android.server.wm.LMOFreeformDesktop
 import com.libremobileos.freeform.ILMOFreeformCloseAnimator
 import com.libremobileos.freeform.ILMOFreeformDisplayCallback
 import com.libremobileos.freeform.ILMOFreeformUIService
@@ -37,6 +38,12 @@ class LMOFreeformUIService(
 
     init {
         SystemServiceHolder.init()
+        LMOFreeformDesktop.setLauncher { target, aInfo, userId, hostDisplayId ->
+            handler.post {
+                FreeformWindowManager.addDesktopWindow(
+                    handler, systemContext, target, aInfo, userId, hostDisplayId)
+            }
+        }
         try {
             ServiceManager.addService(SERVICE_NAME, this)
             ServiceManager.initServiceCache(ArrayMap<String, IBinder>().apply {

@@ -12,6 +12,7 @@ import android.app.ActivityThread
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.IIntentSender
 import android.content.Intent
 import android.os.IBinder
 import android.os.RemoteException
@@ -95,6 +96,26 @@ object LMOFreeformServiceHolder {
             ActivityManager.isStartResultSuccessful(result)
         } catch (e: RemoteException) {
             Slog.e(TAG, "startPendingIntent failed!", e)
+            false
+        }
+    }
+
+    fun startIntentSender(target: IIntentSender, displayId: Int): Boolean {
+        val options = displayOptions(displayId).apply {
+            // The creator was already cleared for BAL when WM intercepted the original start.
+            setPendingIntentBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS)
+        }
+        val app = ActivityThread.currentActivityThread().applicationThread
+        return try {
+            val result = SystemServiceHolder.activityManager.sendIntentSender(
+                app, target, null, 0, null, null, null, null, options.toBundle())
+            if (!ActivityManager.isStartResultSuccessful(result)) {
+                Slog.e(TAG, "startIntentSender failed: $result")
+            }
+            ActivityManager.isStartResultSuccessful(result)
+        } catch (e: RemoteException) {
+            Slog.e(TAG, "startIntentSender failed!", e)
             false
         }
     }

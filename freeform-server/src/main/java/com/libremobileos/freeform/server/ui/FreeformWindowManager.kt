@@ -7,7 +7,10 @@ package com.libremobileos.freeform.server.ui
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.IIntentSender
+import android.content.pm.ActivityInfo
 import android.os.Handler
+import android.util.DisplayMetrics
 import com.libremobileos.freeform.server.Debug.dlog
 
 object FreeformWindowManager {
@@ -27,8 +30,35 @@ object FreeformWindowManager {
     ) {
         val appConfig = AppConfig(packageName, activityName, pendingIntent, userId, taskId)
         val freeformConfig = FreeformConfig(width, height, densityDpi)
-        val window = FreeformWindow(handler, context, appConfig, freeformConfig)
-        dlog(TAG, "addWindow: $packageName/$activityName, freeformId=${window.getFreeformId()}" +
+        addWindow(FreeformWindow(handler, context, appConfig, freeformConfig))
+    }
+
+    /**
+     * Called in system handler
+     */
+    @JvmStatic
+    @Synchronized
+    fun addDesktopWindow(
+        handler: Handler, context: Context, target: IIntentSender,
+        aInfo: ActivityInfo, userId: Int, hostDisplayId: Int,
+    ) {
+        registerDisplayListener(handler, context)
+        val freeformId = "${aInfo.packageName},${aInfo.name},$userId"
+        val existing = freeformWindows[freeformId]
+        if (existing != null && existing.hostDisplayId == hostDisplayId) {
+            dlog(TAG, "addDesktopWindow: reusing $freeformId")
+            existing.relaunch(target)
+            return
+        }
+        val appConfig = AppConfig(aInfo.packageName, aInfo.name, null, userId, -1,
+            target, hostDisplayId)
+        // Real size and density are taken from the host display in FreeformWindow.
+        val freeformConfig = FreeformConfig(0, 0, DisplayMetrics.DENSITY_DEFAULT)
+        addWindow(FreeformWindow(handler, context, appConfig, freeformConfig))
+    }
+
+    private fun addWindow(window: FreeformWindow) {
+        dlog(TAG, "addWindow: freeformId=${window.getFreeformId()}" +
                 ", existing freeformWindows=$freeformWindows")
         freeformWindows[window.getFreeformId()]?.let { oldWindow ->
             oldWindow.close()

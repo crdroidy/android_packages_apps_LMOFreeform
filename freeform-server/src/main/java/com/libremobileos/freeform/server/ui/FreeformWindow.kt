@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.IIntentSender
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
@@ -492,6 +493,9 @@ class FreeformWindow(
             listener.taskId = -1
         }
         if (isClosing) return false
+        if (appConfig.intentSender != null) {
+            return LMOFreeformServiceHolder.startIntentSender(appConfig.intentSender, displayId)
+        }
         if (appConfig.userId == -100) {
             return LMOFreeformServiceHolder.startPendingIntent(appConfig.pendingIntent, displayId)
         }
@@ -998,6 +1002,13 @@ class FreeformWindow(
     private fun dismissAppMenu(animate: Boolean = true) {
         appMenu?.dismiss(animate)
         appMenu = null
+    }
+
+    fun relaunch(target: IIntentSender) {
+        FreeformWindowManager.raiseWindow(this)
+        val id = displayId
+        if (id == Display.INVALID_DISPLAY) return
+        postOnWorkerHandler { LMOFreeformServiceHolder.startIntentSender(target, id) }
     }
 
     /** Moves the task to the display hosting this window, fullscreen, which closes the window. */
