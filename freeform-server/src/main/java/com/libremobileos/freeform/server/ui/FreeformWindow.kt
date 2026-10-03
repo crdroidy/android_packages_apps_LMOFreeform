@@ -1111,6 +1111,23 @@ class FreeformWindow(
         FreeformWindowManager.onWindowRestored(this)
     }
 
+    val taskId: Int get() = freeformTaskStackListener?.taskId ?: -1
+
+    val userId: Int get() = appConfig.userId
+
+    val packageName: String get() = appConfig.packageName
+
+    fun onTaskIdChanged() {
+        handler.post { FreeformWindowManager.notifyDesktopChanged() }
+    }
+
+    /**
+     * Anything that fronts our task (taskbar, recents, the app itself) should show the window.
+     */
+    fun onTaskMovedToFront() {
+        if (isDesktop) handler.post { FreeformWindowManager.raiseWindow(this) }
+    }
+
     fun relaunch(target: IIntentSender) {
         FreeformWindowManager.raiseWindow(this)
         val id = displayId

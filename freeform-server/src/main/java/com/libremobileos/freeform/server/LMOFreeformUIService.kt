@@ -19,8 +19,10 @@ import android.view.Surface
 import com.android.server.ServiceThread
 import com.android.server.wm.LMOFreeformDesktop
 import com.libremobileos.freeform.ILMOFreeformCloseAnimator
+import com.libremobileos.freeform.ILMOFreeformDesktopListener
 import com.libremobileos.freeform.ILMOFreeformDisplayCallback
 import com.libremobileos.freeform.ILMOFreeformUIService
+import com.libremobileos.freeform.LMOFreeformDesktopWindow
 import com.libremobileos.freeform.server.ui.FreeformCloseAnimation
 import com.libremobileos.freeform.server.ui.FreeformWindowManager
 
@@ -108,6 +110,31 @@ class LMOFreeformUIService(
     override fun setRecentsVisible(visible: Boolean) {
         systemContext.enforceCallingPermission(PERMISSION_START_FREEFORM, "setRecentsVisible")
         FreeformWindowManager.setHiddenForRecents(visible)
+    }
+
+    override fun getDesktopWindows(): Array<LMOFreeformDesktopWindow> {
+        enforceDesktopCaller()
+        return FreeformWindowManager.getDesktopWindows()
+    }
+
+    override fun registerDesktopListener(listener: ILMOFreeformDesktopListener) {
+        enforceDesktopCaller()
+        FreeformWindowManager.registerDesktopListener(listener)
+    }
+
+    override fun unregisterDesktopListener(listener: ILMOFreeformDesktopListener) {
+        enforceDesktopCaller()
+        FreeformWindowManager.unregisterDesktopListener(listener)
+    }
+
+    override fun toggleDesktopWindow(taskId: Int) {
+        enforceDesktopCaller()
+        handler.post { FreeformWindowManager.toggleDesktopWindow(taskId) }
+    }
+
+    private fun enforceDesktopCaller() {
+        systemContext.enforceCallingOrSelfPermission(
+            android.Manifest.permission.MANAGE_ACTIVITY_TASKS, "LMOFreeform desktop")
     }
 
     override fun ping(): Boolean {

@@ -6,7 +6,9 @@ import android.view.InputEvent;
 import android.view.Surface;
 import android.os.IBinder;
 import com.libremobileos.freeform.ILMOFreeformCloseAnimator;
+import com.libremobileos.freeform.ILMOFreeformDesktopListener;
 import com.libremobileos.freeform.ILMOFreeformDisplayCallback;
+import com.libremobileos.freeform.LMOFreeformDesktopWindow;
 
 /** {@hide} */
 @PermissionManuallyEnforced
@@ -28,4 +30,11 @@ interface ILMOFreeformUIService {
     void setCloseAnimator(ILMOFreeformCloseAnimator animator) = 6;
     // set by the launcher while recents is shown, to keep freeform windows out of its way
     void setRecentsVisible(boolean visible) = 7;
+
+    // Desktop windows hosted on external displays; callers need MANAGE_ACTIVITY_TASKS.
+    LMOFreeformDesktopWindow[] getDesktopWindows() = 8;
+    void registerDesktopListener(ILMOFreeformDesktopListener listener) = 9;
+    void unregisterDesktopListener(ILMOFreeformDesktopListener listener) = 10;
+    // Restores a minimized window, raises a background one, or minimizes the front one.
+    void toggleDesktopWindow(int taskId) = 11;
 }

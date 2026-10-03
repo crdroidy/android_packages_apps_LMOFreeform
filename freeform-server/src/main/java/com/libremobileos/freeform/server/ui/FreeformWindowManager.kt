@@ -10,7 +10,11 @@ import android.content.Context
 import android.content.IIntentSender
 import android.content.pm.ActivityInfo
 import android.os.Handler
+import android.os.RemoteCallbackList
+import android.os.RemoteException
 import android.util.DisplayMetrics
+import com.libremobileos.freeform.ILMOFreeformDesktopListener
+import com.libremobileos.freeform.LMOFreeformDesktopWindow
 import com.libremobileos.freeform.server.Debug.dlog
 
 object FreeformWindowManager {
@@ -21,6 +25,9 @@ object FreeformWindowManager {
     private val windowOrder = ArrayList<FreeformWindow>()
     // The front window of each desktop display, by host display id.
     private val topWindows = HashMap<Int, FreeformWindow>()
+    private val desktopListeners = RemoteCallbackList<ILMOFreeformDesktopListener>()
+    // Rebuilt on the system handler, read from binder threads.
+    @Volatile private var desktopSnapshot = emptyArray<LMOFreeformDesktopWindow>()
     private var hiddenForRecents = false
 
     @JvmStatic
@@ -86,12 +93,75 @@ object FreeformWindowManager {
     @Synchronized
     fun onWindowMinimized(window: FreeformWindow) {
         if (topWindows[window.hostDisplayId] === window) topWindows.remove(window.hostDisplayId)
+        notifyDesktopChanged()
     }
 
     @JvmStatic
     @Synchronized
     fun onWindowRestored(window: FreeformWindow) {
         topWindows[window.hostDisplayId] = window
+        notifyDesktopChanged()
+    }
+
+    /**
+     * Called in system handler
+     */
+    @JvmStatic
+    @Synchronized
+    fun toggleDesktopWindow(taskId: Int) {
+        val window = freeformWindows.values.firstOrNull { it.isDesktop && it.taskId == taskId }
+            ?: return
+        if (!window.minimized && topWindows[window.hostDisplayId] === window) {
+            window.minimize()
+        } else {
+            raiseWindow(window)
+        }
+    }
+
+    @JvmStatic
+    fun getDesktopWindows(): Array<LMOFreeformDesktopWindow> = desktopSnapshot
+
+    @JvmStatic
+    fun registerDesktopListener(listener: ILMOFreeformDesktopListener) {
+        desktopListeners.register(listener)
+    }
+
+    @JvmStatic
+    fun unregisterDesktopListener(listener: ILMOFreeformDesktopListener) {
+        desktopListeners.unregister(listener)
+    }
+
+    /**
+     * Called in system handler
+     */
+    @JvmStatic
+    @Synchronized
+    fun notifyDesktopChanged() {
+        val snapshot = freeformWindows.values
+            // Until the task and display are known there is nothing a launcher could act on.
+            .filter { it.isDesktop && it.taskId != -1 && it.displayId >= 0 }
+            .map { window ->
+                LMOFreeformDesktopWindow().apply {
+                    taskId = window.taskId
+                    displayId = window.displayId
+                    hostDisplayId = window.hostDisplayId
+                    minimized = window.minimized
+                    packageName = window.packageName
+                    userId = window.userId
+                }
+            }
+            .sortedBy { it.taskId }
+            .toTypedArray()
+        if (snapshot.contentEquals(desktopSnapshot)) return
+        desktopSnapshot = snapshot
+        val count = desktopListeners.beginBroadcast()
+        for (i in 0 until count) {
+            try {
+                desktopListeners.getBroadcastItem(i).onDesktopWindowsChanged()
+            } catch (ignored: RemoteException) {
+            }
+        }
+        desktopListeners.finishBroadcast()
     }
 
     @JvmStatic
@@ -146,5 +216,6 @@ object FreeformWindowManager {
         }
         if (windowOrder.remove(removedWindow)) updateActiveWindow()
         if (close) removedWindow.close()
+        if (removedWindow.isDesktop) notifyDesktopChanged()
     }
 }
