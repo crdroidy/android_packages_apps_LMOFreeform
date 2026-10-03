@@ -144,6 +144,10 @@ object LMOFreeformServiceHolder {
         lmoFreeformUIService?.resizeFreeform(token, width, height, density)
     }
 
+    fun setFreeformSurface(token: IBinder, surface: Surface?) {
+        lmoFreeformUIService?.setFreeformSurface(token, surface)
+    }
+
     fun releaseFreeform(token: IBinder) {
         lmoFreeformUIService?.releaseFreeform(token)
     }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">Freeform</string>
+    <string name="minimize">Minimize</string>
 </resources>

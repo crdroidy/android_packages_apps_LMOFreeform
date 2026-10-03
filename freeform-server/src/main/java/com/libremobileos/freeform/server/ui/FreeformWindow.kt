@@ -198,6 +198,8 @@ class FreeformWindow(
     private var appIcon: Drawable? = null
     private var isInitialized = false
     private var secondaryClickActive = false
+    var minimized = false
+        private set
 
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -762,6 +764,10 @@ class FreeformWindow(
             appChip.setOnClickListener { postOnHandler { showAppMenu(appChip) } }
         }
         arrowBack.setOnClickListener(RightViewClickListener(this))
+        resourceHolder.getLayoutChildViewByTag<View>(tmpFreeformLayout, "hideView")?.takeIf { isDesktop }?.apply {
+            visibility = View.VISIBLE
+            setOnClickListener { postOnHandler { minimize() } }
+        }
         leftScaleView.setOnTouchListener(ScaleTouchListener(this, false))
         rightScaleView.setOnTouchListener(ScaleTouchListener(this))
 
@@ -1060,6 +1066,49 @@ class FreeformWindow(
     private fun dismissAppMenu(animate: Boolean = true) {
         appMenu?.dismiss(animate)
         appMenu = null
+    }
+
+    /**
+     * Called in system handler
+     */
+    fun raise() {
+        if (minimized) restore() else onUserInteraction()
+    }
+
+    /**
+     * Turning the app's display OFF stops the app like any minimized desktop task, instead of
+     * letting it draw into a window nobody sees.
+     * Called in system handler
+     */
+    fun minimize() {
+        if (!isDesktop || minimized || isClosing || isViewRemoved) return
+        val layout = freeformLayout ?: return
+        dismissAppMenu(false)
+        cancelPositionSprings()
+        runCatching { windowManager.removeViewImmediate(layout) }
+            .onFailure { Slog.e(TAG, "minimize failed: $it") }
+        // The display releases the surface it was handed.
+        LMOFreeformServiceHolder.setFreeformSurface(this, null)
+        contentSurface = null
+        minimized = true
+        FreeformWindowManager.onWindowMinimized(this)
+    }
+
+    /**
+     * Called in system handler
+     */
+    fun restore() {
+        if (!minimized || isClosing) return
+        val layout = freeformLayout ?: return
+        val bufferQueue = contentBufferQueue ?: return
+        minimized = false
+        val surface = bufferQueue.createSurface()
+        contentSurface = surface
+        LMOFreeformServiceHolder.setFreeformSurface(this, surface)
+        runCatching { windowManager.addView(layout, windowParams) }
+            .onFailure { Slog.e(TAG, "restore failed: $it") }
+        FreeformWindowManager.moveToTop(this)
+        FreeformWindowManager.onWindowRestored(this)
     }
 
     fun relaunch(target: IIntentSender) {

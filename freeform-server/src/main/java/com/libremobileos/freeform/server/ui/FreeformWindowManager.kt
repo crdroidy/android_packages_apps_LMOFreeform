@@ -19,6 +19,8 @@ object FreeformWindowManager {
     private val freeformWindows = HashMap<String, FreeformWindow>(1)
     // Bottom to top, as they are stacked on screen.
     private val windowOrder = ArrayList<FreeformWindow>()
+    // The front window of each desktop display, by host display id.
+    private val topWindows = HashMap<Int, FreeformWindow>()
     private var hiddenForRecents = false
 
     @JvmStatic
@@ -65,8 +67,31 @@ object FreeformWindowManager {
             oldWindow.destroy("addWindow", false)
         }
         freeformWindows[window.getFreeformId()] = window
+        topWindows[window.hostDisplayId] = window
         windowOrder.add(window)
         updateActiveWindow()
+    }
+
+    /**
+     * Called in system handler
+     */
+    @JvmStatic
+    @Synchronized
+    fun raiseWindow(window: FreeformWindow) {
+        if (!window.isDesktop) return
+        window.raise()
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun onWindowMinimized(window: FreeformWindow) {
+        if (topWindows[window.hostDisplayId] === window) topWindows.remove(window.hostDisplayId)
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun onWindowRestored(window: FreeformWindow) {
+        topWindows[window.hostDisplayId] = window
     }
 
     @JvmStatic
@@ -95,6 +120,7 @@ object FreeformWindowManager {
     @JvmStatic
     @Synchronized
     fun moveToTop(window: FreeformWindow): Boolean {
+        if (window.isDesktop) topWindows[window.hostDisplayId] = window
         val index = windowOrder.indexOf(window)
         if (index < 0 || index == windowOrder.lastIndex) return false
         windowOrder.removeAt(index)
@@ -115,6 +141,9 @@ object FreeformWindowManager {
     @Synchronized
     fun removeWindow(freeformId: String, close: Boolean = false) {
         val removedWindow = freeformWindows.remove(freeformId) ?: return
+        if (topWindows[removedWindow.hostDisplayId] === removedWindow) {
+            topWindows.remove(removedWindow.hostDisplayId)
+        }
         if (windowOrder.remove(removedWindow)) updateActiveWindow()
         if (close) removedWindow.close()
     }

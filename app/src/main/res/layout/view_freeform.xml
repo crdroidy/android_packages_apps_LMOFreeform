@@ -34,7 +34,7 @@
                 app:layout_constrainedWidth="true"
                 app:layout_constraintHorizontal_bias="0"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/closeView"
+                app:layout_constraintEnd_toStartOf="@id/hideView"
                 app:layout_constraintTop_toTopOf="parent"
                 app:layout_constraintBottom_toBottomOf="parent">
                 <ImageView
@@ -64,6 +64,17 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_expand_more" />
             </LinearLayout>
+            <ImageView
+                android:id="@+id/hideView"
+                android:tag="hideView"
+                style="@style/HeaderButton"
+                android:layout_marginEnd="2dp"
+                android:contentDescription="@string/minimize"
+                android:src="@drawable/ic_hide"
+                android:visibility="gone"
+                app:layout_constraintEnd_toStartOf="@id/closeView"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent" />
             <ImageView
                 android:id="@+id/closeView"
                 android:tag="closeView"

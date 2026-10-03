@@ -91,6 +91,10 @@ class LMOFreeformUIService(
         displayManager.resizeFreeform(appToken, width, height, densityDpi)
     }
 
+    fun setFreeformSurface(appToken: IBinder, surface: Surface?) {
+        displayManager.setFreeformSurface(appToken, surface)
+    }
+
     override fun releaseFreeform(appToken: IBinder) {
         enforceSystemCaller()
         displayManager.releaseFreeform(appToken)
