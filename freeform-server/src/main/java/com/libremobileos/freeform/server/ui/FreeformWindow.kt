@@ -677,6 +677,8 @@ class FreeformWindow(
 
     fun measureSize() {
         if (isDesktop) {
+            // A rehosted window keeps the size it had.
+            if (freeformConfig.width > 0 && freeformConfig.height > 0) return
             freeformConfig.apply {
                 width = (defaultDisplayWidth * 0.5).roundToInt()
                 height = (defaultDisplayHeight * 0.7).roundToInt()
@@ -1192,6 +1194,25 @@ class FreeformWindow(
 
     val packageName: String get() = appConfig.packageName
 
+    val activityName: String get() = appConfig.activityName
+
+    var parked = false
+        private set
+
+    /**
+     * The host display is gone. Turning the app's display OFF stops the app in place until a
+     * desktop display returns.
+     * Called in system handler
+     */
+    fun park() {
+        parked = true
+        keyActive = false
+        dismissAppMenu(false)
+        // The display releases the surface it was handed.
+        LMOFreeformServiceHolder.setFreeformSurface(this, null)
+        contentSurface = null
+    }
+
     fun onTaskIdChanged() {
         handler.post { FreeformWindowManager.notifyDesktopChanged() }
     }
@@ -1631,7 +1652,7 @@ class FreeformWindow(
         displayManager.unregisterDisplayListener(displayListener)
         runCatching { context.unregisterReceiver(configReceiver) }
         
-        FreeformWindowManager.removeWindow(getFreeformId())
+        FreeformWindowManager.removeWindow(this)
         windowManagerInt.unregisterDisplaySecureContentListener(this)
         windowManagerInt.unregisterWindowFocusChangeListener(focusChangeListener)
         // The task leaving this display still hangs from its hierarchy until the transition ends.

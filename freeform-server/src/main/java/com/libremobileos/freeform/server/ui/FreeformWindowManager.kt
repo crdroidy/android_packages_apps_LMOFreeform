@@ -9,10 +9,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.IIntentSender
 import android.content.pm.ActivityInfo
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.RemoteCallbackList
 import android.os.RemoteException
 import android.util.DisplayMetrics
+import android.util.Slog
+import android.view.Display
 import com.libremobileos.freeform.ILMOFreeformDesktopListener
 import com.libremobileos.freeform.LMOFreeformDesktopWindow
 import com.libremobileos.freeform.server.Debug.dlog
@@ -26,6 +29,12 @@ object FreeformWindowManager {
     // The front window of each desktop display, by host display id.
     private val topWindows = HashMap<Int, FreeformWindow>()
     private val desktopListeners = RemoteCallbackList<ILMOFreeformDesktopListener>()
+    private var displayListenerRegistered = false
+    // Windows whose host display vanished, waiting for a desktop display to come back.
+    private val parkedWindows = ArrayList<FreeformWindow>()
+    // Long enough to cover a flaky cable and answering the mirror/desktop prompt.
+    private const val PARK_TIMEOUT_MS = 60_000L
+    private val parkTimeout = Runnable { unparkToDefaultDisplay() }
     // Rebuilt on the system handler, read from binder threads.
     @Volatile private var desktopSnapshot = emptyArray<LMOFreeformDesktopWindow>()
     private var hiddenForRecents = false
@@ -217,5 +226,90 @@ object FreeformWindowManager {
         if (windowOrder.remove(removedWindow)) updateActiveWindow()
         if (close) removedWindow.close()
         if (removedWindow.isDesktop) notifyDesktopChanged()
+    }
+
+    /** Drops the mapping only if it still belongs to [window], not a replacement. */
+    @JvmStatic
+    @Synchronized
+    fun removeWindow(window: FreeformWindow) {
+        if (freeformWindows[window.getFreeformId()] === window) removeWindow(window.getFreeformId())
+        parkedWindows.remove(window)
+    }
+
+    private fun registerDisplayListener(handler: Handler, context: Context) {
+        if (displayListenerRegistered) return
+        displayListenerRegistered = true
+        context.getSystemService(DisplayManager::class.java).registerDisplayListener(
+            object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {
+                    rehostParked(handler, context, displayId)
+                }
+
+                override fun onDisplayChanged(displayId: Int) {
+                    rehostParked(handler, context, displayId)
+                }
+
+                override fun onDisplayRemoved(displayId: Int) = onHostRemoved(handler, displayId)
+            }, handler)
+    }
+
+    /**
+     * Moving tasks recreates their activities, which some apps don't survive, so a brief
+     * dropout only parks them.
+     * Called in system handler
+     */
+    @Synchronized
+    private fun onHostRemoved(handler: Handler, displayId: Int) {
+        freeformWindows.values.filter { it.hostDisplayId == displayId && !it.parked }.forEach {
+            Slog.i(TAG, "host display $displayId removed, parking ${it.getFreeformId()}")
+            it.park()
+            parkedWindows.add(it)
+        }
+        topWindows.remove(displayId)
+        if (parkedWindows.isNotEmpty()) {
+            handler.removeCallbacks(parkTimeout)
+            handler.postDelayed(parkTimeout, PARK_TIMEOUT_MS)
+        }
+    }
+
+    /**
+     * Called in system handler
+     */
+    @Synchronized
+    private fun rehostParked(handler: Handler, context: Context, displayId: Int) {
+        if (parkedWindows.isEmpty()) return
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(displayId)
+        // Only a desktop can take them back; a mirroring display hosts no tasks.
+        if (display == null || display.type != Display.TYPE_EXTERNAL || !display.canHostTasks()) {
+            return
+        }
+        handler.removeCallbacks(parkTimeout)
+        for (old in ArrayList(parkedWindows)) {
+            parkedWindows.remove(old)
+            val taskId = old.taskId
+            if (taskId == -1) {
+                old.destroy("rehost: no task")
+                continue
+            }
+            Slog.i(TAG, "rehosting ${old.getFreeformId()} on display $displayId")
+            // The old window lets go once its task moves into the replacement's display.
+            if (freeformWindows[old.getFreeformId()] === old) freeformWindows.remove(old.getFreeformId())
+            windowOrder.remove(old)
+            val appConfig = AppConfig(old.packageName, old.activityName, null,
+                old.userId, taskId, null, displayId)
+            // Same size keeps the app from being recreated for a configuration change.
+            val freeformConfig = FreeformConfig(old.freeformConfig.width,
+                old.freeformConfig.height, DisplayMetrics.DENSITY_DEFAULT)
+            addWindow(FreeformWindow(handler, context, appConfig, freeformConfig))
+        }
+    }
+
+    @Synchronized
+    private fun unparkToDefaultDisplay() {
+        for (window in parkedWindows) {
+            Slog.i(TAG, "no desktop came back, moving ${window.getFreeformId()} to default")
+            window.moveToDefaultDisplay()
+        }
+        parkedWindows.clear()
     }
 }
