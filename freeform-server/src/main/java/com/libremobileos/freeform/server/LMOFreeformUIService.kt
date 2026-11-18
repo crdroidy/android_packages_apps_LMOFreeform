@@ -42,10 +42,10 @@ class LMOFreeformUIService(
     init {
         SystemServiceHolder.init()
         DesktopKeyboardRouter(systemContext, handler)
-        LMOFreeformDesktop.setLauncher { target, aInfo, userId, hostDisplayId ->
+        LMOFreeformDesktop.setLauncher { target, aInfo, userId, hostDisplayId, phoneTaskId ->
             handler.post {
-                FreeformWindowManager.addDesktopWindow(
-                    handler, systemContext, target, aInfo, userId, hostDisplayId)
+                FreeformWindowManager.addDesktopWindow(handler, systemContext,
+                    target, aInfo, userId, hostDisplayId, phoneTaskId)
             }
         }
         try {

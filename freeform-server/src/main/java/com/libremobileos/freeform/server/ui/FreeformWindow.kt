@@ -503,7 +503,11 @@ class FreeformWindow(
             val moved = runCatching { taskManager.moveRootTaskToDisplay(appConfig.taskId, displayId) }
                 .onFailure { Slog.w(TAG, "Could not move task ${appConfig.taskId} to display $displayId", it) }
                 .isSuccess
-            if (moved) return true
+            if (moved) {
+                // A desktop launch that took over a phone task still has to deliver its intent.
+                appConfig.intentSender?.let { LMOFreeformServiceHolder.startIntentSender(it, displayId) }
+                return true
+            }
             listener.taskId = -1
         }
         if (isClosing) return false

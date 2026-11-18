@@ -58,7 +58,7 @@ object FreeformWindowManager {
     @Synchronized
     fun addDesktopWindow(
         handler: Handler, context: Context, target: IIntentSender,
-        aInfo: ActivityInfo, userId: Int, hostDisplayId: Int,
+        aInfo: ActivityInfo, userId: Int, hostDisplayId: Int, phoneTaskId: Int,
     ) {
         registerDisplayListener(handler, context)
         val freeformId = "${aInfo.packageName},${aInfo.name},$userId"
@@ -68,8 +68,8 @@ object FreeformWindowManager {
             existing.relaunch(target)
             return
         }
-        val appConfig = AppConfig(aInfo.packageName, aInfo.name, null, userId, -1,
-            target, hostDisplayId)
+        val appConfig = AppConfig(aInfo.packageName, aInfo.name, null, userId,
+            phoneTaskId, target, hostDisplayId)
         // Real size and density are taken from the host display in FreeformWindow.
         val freeformConfig = FreeformConfig(0, 0, DisplayMetrics.DENSITY_DEFAULT)
         addWindow(FreeformWindow(handler, context, appConfig, freeformConfig))

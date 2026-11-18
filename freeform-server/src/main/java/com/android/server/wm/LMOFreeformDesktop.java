@@ -10,6 +10,7 @@ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 import static android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE;
 import static android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
 import static android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK;
+import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 
 import android.app.ActivityManager;
 import android.app.PendingIntent;
@@ -34,7 +35,7 @@ public final class LMOFreeformDesktop {
     public interface Launcher {
         /** Called with the WM lock held; must only hand the work off to another thread. */
         void launchOnDesktop(IIntentSender target, ActivityInfo aInfo, int userId,
-                int hostDisplayId);
+                int hostDisplayId, int phoneTaskId);
     }
 
     private static volatile Launcher sLauncher;
@@ -79,11 +80,28 @@ public final class LMOFreeformDesktop {
                 PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_ONE_SHOT
                         | PendingIntent.FLAG_IMMUTABLE, null /* bOptions */);
         if (target == null) return false;
+        final int phoneTaskId = findPhoneTask(atms, aInfo, userId);
         Slog.i(TAG, "routing " + launchIntent.getComponent().flattenToShortString()
                 + " u" + userId + " from " + callingPackage + " to freeform on display "
-                + dc.getDisplayId());
-        launcher.launchOnDesktop(target, aInfo, userId, dc.getDisplayId());
+                + dc.getDisplayId() + ", phone task " + phoneTaskId);
+        launcher.launchOnDesktop(target, aInfo, userId, dc.getDisplayId(), phoneTaskId);
         return true;
+    }
+
+    // Replaying into a running app would only bring its task forward on the phone, so LMO moves
+    // the task over instead. Same match as task reuse: component, or affinity unless singleInstance.
+    private static int findPhoneTask(ActivityTaskManagerService atms, ActivityInfo aInfo,
+            int userId) {
+        final DisplayContent phone = atms.mRootWindowContainer.getDefaultDisplay();
+        if (phone == null) return INVALID_TASK_ID;
+        final ComponentName component = new ComponentName(aInfo.packageName, aInfo.name);
+        final boolean matchAffinity = aInfo.taskAffinity != null
+                && aInfo.launchMode != LAUNCH_SINGLE_INSTANCE;
+        final Task task = phone.getRootTask(t -> t.mUserId == userId && t.isLeafTask()
+                && t.isActivityTypeStandard()
+                && (component.equals(t.realActivity)
+                        || (matchAffinity && aInfo.taskAffinity.equals(t.affinity))));
+        return task != null ? task.mTaskId : INVALID_TASK_ID;
     }
 
     // ActivityStarter only adds NEW_TASK to its own launch flags for these, never to the intent.
