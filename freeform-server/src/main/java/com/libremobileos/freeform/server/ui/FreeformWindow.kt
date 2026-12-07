@@ -267,6 +267,8 @@ class FreeformWindow(
         // Bounds buffer memory; past it the window shows the app slightly larger instead.
         private const val MAX_APP_DISPLAY_SIZE = 4096
         private const val PROP_DESKTOP_DPI = "persist.sys.lmofreeform.desktop_dpi"
+        // AxPcMode's dock, which is an overlay and reserves no insets.
+        private const val DOCK_HEIGHT_DP = 56
         private const val CHROME_CONFIG_CHANGES = ActivityInfo.CONFIG_UI_MODE or
                 ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_FONT_SCALE or
                 ActivityInfo.CONFIG_ASSETS_PATHS
@@ -1238,8 +1240,18 @@ class FreeformWindow(
         postOnWorkerHandler { LMOFreeformServiceHolder.startIntentSender(target, id) }
     }
 
-    /** Moves the task to the display hosting this window, fullscreen, which closes the window. */
+    // Window x, y, width, height to go back to; set while a desktop window is maximized.
+    private var restoreBounds: IntArray? = null
+
+    /**
+     * Desktop windows toggle between filling the monitor above the dock and their old bounds.
+     * Phone windows move the app to the phone fullscreen, which closes the window.
+     */
     fun maximize() {
+        if (isDesktop) {
+            postOnHandler { toggleDesktopMaximize() }
+            return
+        }
         val taskId = freeformTaskStackListener?.taskId ?: -1
         if (taskId == -1) {
             Slog.e(TAG, "taskId is -1, cannot move")
@@ -1298,6 +1310,44 @@ class FreeformWindow(
             runCatching { screenshotHelper.takeScreenshot(request, workerHandler, null) }
                 .onFailure { Slog.e(TAG, "takeScreenshot failed: $it") }
         }
+    }
+
+    // Moving the task onto the monitor instead would drop this frame and leave no way back.
+    private fun toggleDesktopMaximize() {
+        val rootView = freeformRootView ?: return
+        val layout = freeformLayout ?: return
+        if (freeformConfig.isHangUp || isClosing) return
+        cancelPositionSprings()
+        val saved = restoreBounds
+        if (saved != null) {
+            restoreBounds = null
+            windowParams.x = saved[0]
+            windowParams.y = saved[1]
+            applyDesktopSize(rootView, saved[2], saved[3])
+        } else {
+            restoreBounds = intArrayOf(windowParams.x, windowParams.y,
+                    rootView.layoutParams.width, rootView.layoutParams.height)
+            val metrics = hostContext.resources.displayMetrics
+            val dock = (DOCK_HEIGHT_DP * metrics.density).roundToInt()
+            val bars = (topBarView?.height ?: 0) + (bottomBarView?.height ?: 0)
+            // Center gravity: x/y offset the window's center from the monitor's.
+            windowParams.x = 0
+            windowParams.y = -dock / 2
+            applyDesktopSize(rootView, metrics.widthPixels, metrics.heightPixels - dock - bars)
+        }
+        runCatching { windowManager.updateViewLayout(layout, windowParams) }
+            .onFailure { Slog.e(TAG, "toggleDesktopMaximize failed: $it") }
+    }
+
+    private fun applyDesktopSize(rootView: View, width: Int, height: Int) {
+        rootView.layoutParams = rootView.layoutParams.apply {
+            this.width = width
+            this.height = height
+        }
+        freeformConfig.width = width
+        freeformConfig.height = height
+        measureScale()
+        resizeFreeformDisplay()
     }
 
     fun moveToDefaultDisplay() {
