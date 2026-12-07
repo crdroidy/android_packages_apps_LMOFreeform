@@ -676,7 +676,10 @@ class FreeformWindow(
     // How dense the window should look; the app display is scaled to reach it.
     private fun desktopDensityDpi(): Int {
         val forced = SystemProperties.getInt(PROP_DESKTOP_DPI, 0)
-        return if (forced > 0) forced else defaultDisplayInfo.logicalDensityDpi
+        if (forced > 0) return forced
+        // The desktop's scale setting can change the host density while this window is open.
+        hostDisplay.getDisplayInfo(defaultDisplayInfo)
+        return defaultDisplayInfo.logicalDensityDpi
     }
 
     fun measureSize() {
